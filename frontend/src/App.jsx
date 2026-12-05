@@ -27,7 +27,8 @@ import {
   Search,
   UploadCloud,
   TrendingUp,
-  Trash2
+  Trash2,
+  Loader2
 } from 'lucide-react';
 import './App.css';
 
@@ -39,6 +40,11 @@ export default function App() {
   const [messages, setMessages] = useState([]);
   const [inputText, setInputText] = useState("");
   const [activeStatus, setActiveStatus] = useState(null);
+  const [chatElapsed, setChatElapsed] = useState(0);
+  const [isUploading, setIsUploading] = useState(false);
+  const [uploadingFileName, setUploadingFileName] = useState("");
+  const [uploadElapsed, setUploadElapsed] = useState(0);
+  const [sessionKey, setSessionKey] = useState(0);
   const [canUndo, setCanUndo] = useState(false);
   const [toastMsg, setToastMsg] = useState(null);
 
@@ -59,10 +65,36 @@ export default function App() {
   const scrollAnchor = useRef(null);
 
   useEffect(() => {
+    fetch(`${API_BASE}/health`).catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (!activeStatus) {
+      setChatElapsed(0);
+      return;
+    }
+    const timer = setInterval(() => {
+      setChatElapsed((prev) => prev + 1);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [activeStatus]);
+
+  useEffect(() => {
+    if (!isUploading) {
+      setUploadElapsed(0);
+      return;
+    }
+    const timer = setInterval(() => {
+      setUploadElapsed((prev) => prev + 1);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [isUploading]);
+
+  useEffect(() => {
     if (activeTab === "chat") {
       scrollAnchor.current?.scrollIntoView({ behavior: 'smooth' });
     }
-  }, [messages, activeStatus, activeTab]);
+  }, [messages, activeStatus, isUploading, activeTab]);
 
   const showToast = (msg) => {
     setToastMsg(msg);
@@ -129,32 +161,109 @@ export default function App() {
     }
   };
 
-  const detectTaskIntent = (prompt) => {
-    const p = prompt.toLowerCase();
-    if (p.includes("chart") || p.includes("graph") || p.includes("plot") || p.includes("visual") || p.includes("bar") || p.includes("hist")) {
-      return "Generating Visualizations & Plot Artifacts...";
+  const detectTaskIntent = (prompt, hasDataset) => {
+    const p = prompt.toLowerCase().trim();
+    const isGreeting = /^(hi+|hello+|hey+|hii+|hola|greetings|good\s*(morning|afternoon|evening)|thanks?|thank\s*you|bye+|ok+|who\s+are\s+you|what\s+can\s+you\s+do|help)[\s!?.]*$/i.test(p);
+
+    if (
+      p.includes("chart") ||
+      p.includes("graph") ||
+      p.includes("plot") ||
+      p.includes("visual") ||
+      p.includes("bar") ||
+      p.includes("hist") ||
+      p.includes("scatter") ||
+      p.includes("pie") ||
+      p.includes("heatmap") ||
+      p.includes("boxplot") ||
+      p.includes("distribution") ||
+      p.includes("draw")
+    ) {
+      return {
+        type: "visualization",
+        title: "Creating Visualization",
+        subtitle: "Rendering statistical chart with Seaborn & Matplotlib..."
+      };
     }
-    if (p.includes("clean") || p.includes("drop") || p.includes("null") || p.includes("missing") || p.includes("duplicate") || p.includes("impute") || p.includes("outlier")) {
-      return "Running Data Transformations & Cleaning...";
+
+    if (
+      hasDataset &&
+      (p.includes("clean") ||
+        p.includes("drop") ||
+        p.includes("null") ||
+        p.includes("missing") ||
+        p.includes("duplicate") ||
+        p.includes("impute") ||
+        p.includes("outlier") ||
+        p.includes("fillna") ||
+        p.includes("dropna") ||
+        p.includes("remove") ||
+        p.includes("fix "))
+    ) {
+      return {
+        type: "cleaning",
+        title: "Cleaning & Transforming Data",
+        subtitle: "Safely applying in-memory dataset transformations..."
+      };
     }
-    if (p.includes("insight") || p.includes("summary") || p.includes("trend") || p.includes("analyze") || p.includes("why")) {
-      return "Synthesizing Key Statistical Insights...";
+
+    if (
+      p.includes("insight") ||
+      p.includes("summary") ||
+      p.includes("summarize") ||
+      p.includes("trend") ||
+      p.includes("analyze") ||
+      p.includes("analyse") ||
+      p.includes("why") ||
+      p.includes("pattern") ||
+      p.includes("correlation") ||
+      p.includes("overview") ||
+      p.includes("report") ||
+      p.includes("finding") ||
+      p.includes("recommend")
+    ) {
+      return {
+        type: "insights",
+        title: "Generating Analytical Insights",
+        subtitle: "Evaluating patterns, trends, and statistical findings..."
+      };
     }
-    return "Executing Query On Active Dataset...";
+
+    if (isGreeting || !hasDataset) {
+      return {
+        type: "chat",
+        title: "Composing AI Response",
+        subtitle: hasDataset
+          ? "Preparing conversational response..."
+          : "Answering your general inquiry..."
+      };
+    }
+
+    return {
+      type: "query",
+      title: "Running Dataset Query",
+      subtitle: "Computing exact figures from active dataset..."
+    };
   };
 
   const handleFileUpload = async (e) => {
     const file = e.target.files[0];
-    if (!file) return;
+    if (!file || isUploading) return;
 
     const formData = new FormData();
     formData.append("file", file);
+
+    setIsUploading(true);
+    setUploadingFileName(file.name);
 
     try {
       const res = await fetch(`${API_BASE}/upload`, {
         method: "POST",
         body: formData,
       });
+      if (!res.ok) {
+        throw new Error(`Server returned status ${res.status}`);
+      }
       const data = await res.json();
       if (data.error) {
         setMessages((prev) => [
@@ -166,6 +275,7 @@ export default function App() {
         setCanUndo(false);
         setEdaData(null);
         setStudioPage(1);
+        setSessionKey((prev) => prev + 1);
 
         setMessages([
           {
@@ -178,19 +288,25 @@ export default function App() {
         showToast(`Loaded ${data.filename}`);
         fetchPreview(1, studioPageSize);
       }
-    } catch {
+    } catch (err) {
       setMessages((prev) => [
         ...prev,
-        { sender: "agent", error: "Connection Failure: Unable to reach FastAPI backend on port 8000." },
+        { sender: "agent", error: `Upload Failed: ${err.message || "Unable to reach the analytics server."}` },
       ]);
+    } finally {
+      setIsUploading(false);
+      setUploadingFileName("");
+      if (e.target) {
+        e.target.value = "";
+      }
     }
   };
 
   const submitQuery = async (overrideText) => {
     const query = overrideText || inputText;
-    if (!query.trim() || activeStatus) return;
+    if (!query.trim() || activeStatus || isUploading) return;
 
-    const intent = detectTaskIntent(query);
+    const intent = detectTaskIntent(query, Boolean(datasetMeta));
     setMessages((prev) => [
       ...prev,
       { sender: "user", text: query },
@@ -198,15 +314,23 @@ export default function App() {
     setInputText("");
     setActiveStatus(intent);
 
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 90000);
+
     try {
       const res = await fetch(`${API_BASE}/chat`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
         body: JSON.stringify({
           message: query,
-          thread_id: "session_" + (datasetMeta ? datasetMeta.filename : "default"),
+          thread_id: `session_${datasetMeta ? datasetMeta.filename : "default"}_${sessionKey}`,
         }),
       });
+
+      if (!res.ok) {
+        throw new Error(`Server error (${res.status}). Please retry.`);
+      }
 
       const data = await res.json();
       const chartCreated = Boolean(data.has_chart || data.chart);
@@ -231,11 +355,15 @@ export default function App() {
         fetchEda();
       }
     } catch (err) {
+      const errMsg = err.name === "AbortError"
+        ? "Request timed out while waiting for the server. Please try again."
+        : `Communication Failure: ${err.message}`;
       setMessages((prev) => [
         ...prev,
-        { sender: "agent", error: `Communication Failure: ${err.message}` },
+        { sender: "agent", error: errMsg },
       ]);
     } finally {
+      clearTimeout(timeoutId);
       setActiveStatus(null);
     }
   };
@@ -278,6 +406,7 @@ export default function App() {
     setCanUndo(false);
     setInputText("");
     setActiveTab("chat");
+    setSessionKey((prev) => prev + 1);
     if (fileRef.current) {
       fileRef.current.value = "";
     }
@@ -295,6 +424,21 @@ export default function App() {
     <div className={`shell-canvas ${isDark ? 'dark-theme' : ''}`}>
       <div className="bg-glow-orb orb-1"></div>
       <div className="bg-glow-orb orb-2"></div>
+
+      <input
+        ref={fileRef}
+        type="file"
+        accept=".csv, .xlsx, .xls"
+        style={{ display: "none" }}
+        onChange={handleFileUpload}
+      />
+
+      {isUploading && activeTab !== 'chat' && (
+        <div className="toast-capsule-floating uploading">
+          <Loader2 size={14} className="spin-smooth text-indigo" />
+          <span>Uploading {uploadingFileName}... {uploadElapsed >= 2 ? `(${uploadElapsed}s)` : ''}</span>
+        </div>
+      )}
 
       {toastMsg && (
         <div className="toast-capsule-floating">
@@ -458,13 +602,38 @@ export default function App() {
                       </div>
                     </div>
 
-                    <div className="hero-upload-card" onClick={() => fileRef.current?.click()}>
-                      <div className="upload-card-inner">
-                        <UploadCloud size={32} className="dropzone-icon" />
-                        <span className="dropzone-primary-text">Upload Your CSV or Excel Dataset</span>
-                        <span className="dropzone-secondary-text">Click to browse file &bull; Automatic schema detection & validation</span>
-                        <button className="btn-browse-dataset" type="button">Select File</button>
-                      </div>
+                    <div
+                      className={`hero-upload-card ${isUploading ? 'is-uploading' : ''}`}
+                      onClick={() => !isUploading && fileRef.current?.click()}
+                    >
+                      {isUploading ? (
+                        <div className="hero-uploading-state">
+                          <div className="upload-visual-scanner">
+                            <div className="upload-ring-outer"></div>
+                            <div className="upload-ring-inner"></div>
+                            <FileSpreadsheet size={24} className="upload-scanner-icon" />
+                          </div>
+                          <span className="uploading-title-text">Loading &amp; Indexing Dataset</span>
+                          <span className="uploading-file-chip">{uploadingFileName}</span>
+                          <div className="upload-shimmer-track">
+                            <div className="upload-shimmer-bar"></div>
+                          </div>
+                          <span className="uploading-stage-subtext">
+                            {uploadElapsed >= 5
+                              ? `Waking analytics engine & indexing schema (${uploadElapsed}s)...`
+                              : uploadElapsed >= 2
+                                ? "Parsing rows, detecting data types & preparing studio..."
+                                : "Reading file & sanitizing column headers..."}
+                          </span>
+                        </div>
+                      ) : (
+                        <div className="upload-card-inner">
+                          <UploadCloud size={32} className="dropzone-icon" />
+                          <span className="dropzone-primary-text">Upload Your CSV or Excel Dataset</span>
+                          <span className="dropzone-secondary-text">Click to browse file &bull; Automatic schema detection &amp; validation</span>
+                          <button className="btn-browse-dataset" type="button">Select File</button>
+                        </div>
+                      )}
                     </div>
                   </div>
                 ) : (
@@ -542,10 +711,70 @@ export default function App() {
 
                 {activeStatus && (
                   <div className="chat-bubble-row agent">
-                    <div className="agent-icon-badge">AI</div>
-                    <div className="loading-indicator-chip">
-                      <div className="pulse-orbit-ring"></div>
-                      <span className="loading-label-text">{activeStatus}</span>
+                    <div className="agent-icon-badge loading-active">AI</div>
+                    <div className={`agent-loading-card mode-${activeStatus.type}`}>
+                      <div className="loading-card-top">
+                        <div className={`loading-task-badge ${activeStatus.type}`}>
+                          {activeStatus.type === "visualization" && <BarChart2 size={17} />}
+                          {activeStatus.type === "insights" && <TrendingUp size={17} />}
+                          {activeStatus.type === "cleaning" && <ShieldCheck size={17} />}
+                          {activeStatus.type === "query" && <Database size={17} />}
+                          {activeStatus.type === "chat" && <MessageSquare size={17} />}
+                        </div>
+
+                        <div className="loading-text-col">
+                          <div className="loading-title-row">
+                            <span className="loading-label-text">{activeStatus.title}</span>
+                            {chatElapsed >= 2 && (
+                              <span className="loading-elapsed-pill">{chatElapsed}s</span>
+                            )}
+                          </div>
+                          <span className="loading-subtitle-text">
+                            {chatElapsed >= 6
+                              ? "Waking cloud engine & finalizing response — almost ready..."
+                              : activeStatus.subtitle}
+                          </span>
+                        </div>
+
+                        <div className="loading-visual-stage">
+                          {activeStatus.type === "visualization" && (
+                            <div className="viz-bars-anim" aria-hidden="true">
+                              <span></span><span></span><span></span><span></span><span></span>
+                            </div>
+                          )}
+                          {activeStatus.type === "insights" && (
+                            <svg className="insights-spark-anim" viewBox="0 0 64 28" aria-hidden="true">
+                              <polyline className="spark-track" points="2,22 16,17 28,20 42,9 58,5" />
+                              <polyline className="spark-line" points="2,22 16,17 28,20 42,9 58,5" />
+                              <circle className="spark-dot" cx="58" cy="5" r="3" />
+                            </svg>
+                          )}
+                          {activeStatus.type === "cleaning" && (
+                            <div className="clean-scan-anim" aria-hidden="true">
+                              <div className="scan-rows">
+                                <span></span><span></span><span></span>
+                              </div>
+                              <div className="scan-beam"></div>
+                            </div>
+                          )}
+                          {activeStatus.type === "query" && (
+                            <div className="query-grid-anim" aria-hidden="true">
+                              <span></span><span></span><span></span>
+                              <span></span><span></span><span></span>
+                              <span></span><span></span><span></span>
+                            </div>
+                          )}
+                          {activeStatus.type === "chat" && (
+                            <div className="chat-wave-anim" aria-hidden="true">
+                              <span></span><span></span><span></span><span></span>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="loading-shimmer-track">
+                        <div className="loading-shimmer-bar"></div>
+                      </div>
                     </div>
                   </div>
                 )}
@@ -568,7 +797,24 @@ export default function App() {
                 )}
 
                 <div className="floating-input-capsule">
-                  {datasetMeta && (
+                  {isUploading && (
+                    <div className="inline-upload-banner">
+                      <div className="inline-upload-top">
+                        <Loader2 size={13} className="spin-smooth text-indigo" />
+                        <span className="inline-upload-label">
+                          Uploading <b>{uploadingFileName}</b>...
+                        </span>
+                        {uploadElapsed >= 2 && (
+                          <span className="loading-elapsed-pill">{uploadElapsed}s</span>
+                        )}
+                      </div>
+                      <div className="upload-shimmer-track compact">
+                        <div className="upload-shimmer-bar"></div>
+                      </div>
+                    </div>
+                  )}
+
+                  {!isUploading && datasetMeta && (
                     <div className="badge-attached-dataset">
                       <FileSpreadsheet size={12} />
                       <span>{datasetMeta.filename} ({datasetMeta.total_rows.toLocaleString()} rows)</span>
@@ -577,16 +823,14 @@ export default function App() {
                   )}
 
                   <div className="input-flex-row">
-                    <button className="btn-plus-file-picker" onClick={() => fileRef.current?.click()} title="Upload CSV or Excel">
-                      <Plus size={16} />
+                    <button
+                      className="btn-plus-file-picker"
+                      onClick={() => fileRef.current?.click()}
+                      disabled={isUploading}
+                      title={isUploading ? "Uploading dataset..." : "Upload CSV or Excel"}
+                    >
+                      {isUploading ? <Loader2 size={16} className="spin-smooth text-indigo" /> : <Plus size={16} />}
                     </button>
-                    <input
-                      ref={fileRef}
-                      type="file"
-                      accept=".csv, .xlsx, .xls"
-                      style={{ display: "none" }}
-                      onChange={handleFileUpload}
-                    />
 
                     <button
                       type="button"
@@ -608,14 +852,14 @@ export default function App() {
                             : "Attach a CSV or Excel dataset to begin analysis..."
                       }
                       value={inputText}
-                      disabled={Boolean(activeStatus)}
+                      disabled={Boolean(activeStatus) || isUploading}
                       onChange={(e) => setInputText(e.target.value)}
                       onKeyDown={(e) => e.key === "Enter" && submitQuery()}
                     />
 
                     <button
                       className="btn-circle-submit"
-                      disabled={Boolean(activeStatus) || !inputText.trim()}
+                      disabled={Boolean(activeStatus) || isUploading || !inputText.trim()}
                       onClick={() => submitQuery()}
                     >
                       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3">
@@ -633,13 +877,30 @@ export default function App() {
           <div className="studio-view-container">
             {!datasetMeta ? (
               <div className="empty-studio-screen">
-                <FileSpreadsheet size={48} className="empty-icon-art" />
-                <h3>No Dataset Loaded</h3>
-                <p>Upload a CSV or Excel dataset to inspect and filter data records.</p>
-                <button className="btn-upload-action-pill" onClick={() => fileRef.current?.click()} style={{ marginTop: '16px' }}>
-                  <Plus size={14} />
-                  <span>Upload Dataset</span>
-                </button>
+                {isUploading ? (
+                  <div className="hero-uploading-state">
+                    <div className="upload-visual-scanner">
+                      <div className="upload-ring-outer"></div>
+                      <div className="upload-ring-inner"></div>
+                      <FileSpreadsheet size={24} className="upload-scanner-icon" />
+                    </div>
+                    <span className="uploading-title-text">Uploading {uploadingFileName}</span>
+                    <div className="upload-shimmer-track">
+                      <div className="upload-shimmer-bar"></div>
+                    </div>
+                    <span className="uploading-stage-subtext">Preparing paginated Data Studio table...</span>
+                  </div>
+                ) : (
+                  <>
+                    <FileSpreadsheet size={48} className="empty-icon-art" />
+                    <h3>No Dataset Loaded</h3>
+                    <p>Upload a CSV or Excel dataset to inspect and filter data records.</p>
+                    <button className="btn-upload-action-pill" onClick={() => fileRef.current?.click()} style={{ marginTop: '16px' }}>
+                      <Plus size={14} />
+                      <span>Upload Dataset</span>
+                    </button>
+                  </>
+                )}
               </div>
             ) : (
               <div className="studio-content-layout">
@@ -696,8 +957,15 @@ export default function App() {
                 <div className="studio-table-scroll-container">
                   {isStudioLoading ? (
                     <div className="table-loading-overlay">
-                      <div className="pulse-orbit-ring"></div>
-                      <span>Loading table records...</span>
+                      <div className="upload-visual-scanner compact">
+                        <div className="upload-ring-outer"></div>
+                        <div className="upload-ring-inner"></div>
+                        <TableIcon size={18} className="upload-scanner-icon" />
+                      </div>
+                      <span className="loading-label-text">Loading Data Studio Records...</span>
+                      <div className="upload-shimmer-track compact">
+                        <div className="upload-shimmer-bar"></div>
+                      </div>
                     </div>
                   ) : previewData && filteredStudioRows.length > 0 ? (
                     <table className="studio-interactive-table">
@@ -789,19 +1057,43 @@ export default function App() {
           <div className="eda-view-container">
             {!datasetMeta ? (
               <div className="empty-studio-screen">
-                <Activity size={48} className="empty-icon-art" />
-                <h3>No Dataset Loaded</h3>
-                <p>Upload a CSV or Excel dataset to view the health audit.</p>
-                <button className="btn-upload-action-pill" onClick={() => fileRef.current?.click()} style={{ marginTop: '16px' }}>
-                  <Plus size={14} />
-                  <span>Upload Dataset</span>
-                </button>
+                {isUploading ? (
+                  <div className="hero-uploading-state">
+                    <div className="upload-visual-scanner">
+                      <div className="upload-ring-outer"></div>
+                      <div className="upload-ring-inner"></div>
+                      <Activity size={24} className="upload-scanner-icon" />
+                    </div>
+                    <span className="uploading-title-text">Uploading {uploadingFileName}</span>
+                    <div className="upload-shimmer-track">
+                      <div className="upload-shimmer-bar"></div>
+                    </div>
+                    <span className="uploading-stage-subtext">Preparing automated quality audit...</span>
+                  </div>
+                ) : (
+                  <>
+                    <Activity size={48} className="empty-icon-art" />
+                    <h3>No Dataset Loaded</h3>
+                    <p>Upload a CSV or Excel dataset to view the health audit.</p>
+                    <button className="btn-upload-action-pill" onClick={() => fileRef.current?.click()} style={{ marginTop: '16px' }}>
+                      <Plus size={14} />
+                      <span>Upload Dataset</span>
+                    </button>
+                  </>
+                )}
               </div>
             ) : isEdaLoading ? (
               <div className="eda-loading-screen">
-                <div className="pulse-orbit-ring"></div>
+                <div className="upload-visual-scanner">
+                  <div className="upload-ring-outer"></div>
+                  <div className="upload-ring-inner"></div>
+                  <ShieldCheck size={24} className="upload-scanner-icon" />
+                </div>
                 <h3>Auditing Data Quality...</h3>
-                <p>Checking missing cells, duplicate records, and feature types.</p>
+                <p>Checking missing cells, duplicate records, feature types, and 1.5x IQR outliers.</p>
+                <div className="upload-shimmer-track">
+                  <div className="upload-shimmer-bar"></div>
+                </div>
               </div>
             ) : edaData ? (
               <div className="eda-scroll-content">

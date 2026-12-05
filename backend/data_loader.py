@@ -82,7 +82,8 @@ def get_data_preview(page=1, page_size=15):
         "page_size": page_size,
         "total_pages": total_pages,
         "columns": [{"name": c, "type": str(df[c].dtype)} for c in df.columns],
-        "rows": sliced.fillna("").astype(str).to_dict(orient="records")
+        "rows": sliced.fillna("").astype(str).to_dict(orient="records"),
+        "history_count": len(dataset.get("history", []))
     }
 
 def generate_automated_eda():

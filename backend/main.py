@@ -25,24 +25,31 @@ app.add_middleware(
 
 chat_history = []
 
+@app.get("/health")
+def health_check():
+    return {
+        "status": "ok",
+        "dataset_loaded": dataset.get("df") is not None
+    }
+
 @app.post("/upload")
-async def upload_file(file: UploadFile = File(...)):
+def upload_file(file: UploadFile = File(...)):
     return load_dataset(file)
 
 @app.get("/data-preview")
-async def data_preview(page: int = 1, page_size: int = 15):
+def data_preview(page: int = 1, page_size: int = 15):
     return get_data_preview(page=page, page_size=page_size)
 
 @app.get("/eda")
-async def get_eda():
+def get_eda():
     return generate_automated_eda()
 
 @app.post("/undo")
-async def undo():
+def undo():
     return undo_transformation()
 
 @app.post("/reset")
-async def reset_session():
+def reset_session():
     dataset["df"] = None
     dataset["filename"] = None
     dataset["history"] = []
@@ -51,15 +58,24 @@ async def reset_session():
     return {"success": True}
 
 @app.post("/chat")
-async def chat(data: dict):
-    user_message = data.get("message")
+def chat(data: dict):
+    user_message = str(data.get("message") or "").strip()
     thread_id = data.get("thread_id", "default_session")
     dataset["has_chart"] = False
+
+    if not user_message:
+        return {
+            "reply": "Please enter a question or message.",
+            "has_chart": False,
+            "cleaned_ready": False,
+            "can_undo": len(dataset.get("history", [])) > 1,
+            "error": None
+        }
 
     try:
         result = graph.invoke(
             {"messages": [("user", user_message)]},
-            config={"configurable": {"thread_id": thread_id}}
+            config={"configurable": {"thread_id": thread_id}, "recursion_limit": 8}
         )
     except Exception as e:
         if dataset.get("has_chart"):
@@ -119,7 +135,7 @@ async def get_chart():
         return {"error": "No chart found"}
 
 @app.get("/download-cleaned")
-async def download_cleaned():
+def download_cleaned():
     df = dataset.get("df")
     if df is None:
         return {"error": "No dataset available"}
@@ -127,7 +143,7 @@ async def download_cleaned():
     return FileResponse("cleaned.csv", media_type="text/csv", filename="cleaned_dataset.csv")
 
 @app.get("/export-report")
-async def export_report():
+def export_report():
     df = dataset.get("df")
     if df is None:
         return {"error": "No dataset available"}
