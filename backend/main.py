@@ -1,5 +1,5 @@
 from fastapi import FastAPI, UploadFile, File
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.middleware.cors import CORSMiddleware
 from reportlab.lib.pagesizes import letter
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Image
@@ -54,8 +54,15 @@ def reset_session():
     dataset["filename"] = None
     dataset["history"] = []
     dataset["has_chart"] = False
+    dataset["charts"] = {}
+    dataset["chart_counter"] = 0
     chat_history.clear()
     return {"success": True}
+
+def is_chart_request(text):
+    t = text.lower()
+    keywords = ("chart", "plot", "graph", "visual", "pie", "bar", "hist", "scatter", "heatmap", "boxplot", "draw")
+    return any(k in t for k in keywords)
 
 @app.post("/chat")
 def chat(data: dict):
@@ -67,8 +74,10 @@ def chat(data: dict):
         return {
             "reply": "Please enter a question or message.",
             "has_chart": False,
+            "chart_url": None,
             "cleaned_ready": False,
             "can_undo": len(dataset.get("history", [])) > 1,
+            "dataset_loaded": dataset.get("df") is not None,
             "error": None
         }
 
@@ -77,21 +86,31 @@ def chat(data: dict):
             {"messages": [("user", user_message)]},
             config={"configurable": {"thread_id": thread_id}, "recursion_limit": 8}
         )
+        if dataset.get("df") is not None and not dataset.get("has_chart") and is_chart_request(user_message):
+            result = graph.invoke(
+                {"messages": [("user", f"Call create_chart right now to plot this request (aggregate to <= 12 categories/points): {user_message}")]},
+                config={"configurable": {"thread_id": thread_id + "_retry"}, "recursion_limit": 8}
+            )
     except Exception as e:
         if dataset.get("has_chart"):
+            chart_id = dataset.get("latest_chart_id")
             chat_history.append({"query": user_message, "reply": "Visualization generated:"})
             return {
                 "reply": "Here is the visualization generated from your data:",
                 "has_chart": True,
+                "chart_url": f"/chart/{chart_id}" if chart_id else "/chart.png",
                 "cleaned_ready": False,
                 "can_undo": len(dataset.get("history", [])) > 1,
+                "dataset_loaded": dataset.get("df") is not None,
                 "error": None
             }
         return {
             "reply": f"Analysis encountered a temporary issue: {str(e)}",
             "has_chart": False,
+            "chart_url": None,
             "cleaned_ready": False,
             "can_undo": len(dataset.get("history", [])) > 1,
+            "dataset_loaded": dataset.get("df") is not None,
             "error": None
         }
 
@@ -114,17 +133,33 @@ def chat(data: dict):
             reply_content = "Analysis executed successfully on the active dataset."
 
     chat_history.append({"query": user_message, "reply": reply_content})
+    has_chart = dataset.get("has_chart", False)
+    chart_id = dataset.get("latest_chart_id")
 
     return {
         "reply": reply_content,
-        "has_chart": dataset.get("has_chart", False),
+        "has_chart": has_chart,
+        "chart_url": f"/chart/{chart_id}" if has_chart and chart_id else None,
         "cleaned_ready": is_cleaned,
         "can_undo": len(dataset.get("history", [])) > 1,
+        "dataset_loaded": dataset.get("df") is not None,
         "error": None
     }
 
+@app.get("/chart/{chart_id}")
+def get_chart_by_id(chart_id: str):
+    charts = dataset.get("charts", {})
+    img_bytes = charts.get(chart_id)
+    if img_bytes:
+        return Response(content=img_bytes, media_type="image/png")
+    return {"error": "No chart found"}
+
 @app.get("/chart.png")
-async def get_chart():
+def get_chart():
+    charts = dataset.get("charts", {})
+    latest_id = dataset.get("latest_chart_id")
+    if latest_id and latest_id in charts:
+        return Response(content=charts[latest_id], media_type="image/png")
     if not dataset.get("has_chart"):
         return {"error": "No chart found"}
     try:

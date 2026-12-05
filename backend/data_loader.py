@@ -5,13 +5,15 @@ dataset = {
     "df": None,
     "filename": None,
     "history": [],
-    "has_chart": False
+    "has_chart": False,
+    "charts": {},
+    "chart_counter": 0
 }
 
 def save_to_history(df):
     if df is not None:
         dataset["history"].append(df.copy(deep=True))
-        if len(dataset["history"]) > 10:
+        if len(dataset["history"]) > 3:
             dataset["history"].pop(0)
 
 def undo_transformation():
@@ -28,14 +30,23 @@ def undo_transformation():
 def generate_suggestions(df):
     num_cols = df.select_dtypes(include="number").columns.tolist()
     cat_cols = df.select_dtypes(include=["object", "category"]).columns.tolist()
+    low_card_cats = [c for c in cat_cols if 2 <= df[c].nunique(dropna=True) <= 15]
     suggestions = []
-    if num_cols and cat_cols:
-        suggestions.append(f"Show average {num_cols[0]} by {cat_cols[0]}")
-        suggestions.append(f"Plot bar chart of {num_cols[0]} by {cat_cols[0]}")
+    if num_cols and low_card_cats:
+        suggestions.append(f"Show average {num_cols[0]} by {low_card_cats[0]}")
+        suggestions.append(f"Plot bar chart of {num_cols[0]} by {low_card_cats[0]}")
+    elif low_card_cats:
+        suggestions.append(f"Plot bar chart of {low_card_cats[0]} count")
+        suggestions.append(f"Plot pie chart of {low_card_cats[0]}")
+    elif num_cols:
+        suggestions.append(f"Plot histogram of {num_cols[0]}")
+        suggestions.append(f"Show summary statistics of {num_cols[0]}")
     if num_cols:
         suggestions.append(f"What is the average {num_cols[0]}?")
-    if cat_cols:
-        suggestions.append(f"What are the top categories in {cat_cols[0]}?")
+    if low_card_cats:
+        suggestions.append(f"What are the top categories in {low_card_cats[0]}?")
+    elif cat_cols:
+        suggestions.append(f"What are the top 10 values in {cat_cols[0]}?")
     return suggestions[:4]
 
 def load_dataset(file):
@@ -52,6 +63,8 @@ def load_dataset(file):
         dataset["filename"] = name
         dataset["history"] = [df.copy(deep=True)]
         dataset["has_chart"] = False
+        dataset["charts"] = {}
+        dataset["chart_counter"] = 0
         return {
             "filename": name,
             "columns": list(df.columns),

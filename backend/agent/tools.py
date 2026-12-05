@@ -65,41 +65,65 @@ def create_chart(code: str):
     df = data_loader.dataset.get("df")
     if df is None:
         return "Error: No dataset loaded."
+
+    orig_close = matplotlib.pyplot.close
+    orig_show = matplotlib.pyplot.show
+    orig_barplot = sns.barplot
+
+    def fast_barplot(*args, **kwargs):
+        kwargs.setdefault("errorbar", None)
+        return orig_barplot(*args, **kwargs)
+
     try:
-        plt.close("all")
-        plt.figure(figsize=(9, 5), dpi=130)
+        orig_close("all")
+        plt.figure(figsize=(9, 5), dpi=110)
         sns.set_theme(style="whitegrid", palette="muted")
-        
-        orig_close = matplotlib.pyplot.close
-        orig_show = matplotlib.pyplot.show
+
         matplotlib.pyplot.close = lambda *args, **kwargs: None
         matplotlib.pyplot.show = lambda *args, **kwargs: None
+        sns.barplot = fast_barplot
 
-        scope = {"df": df, "plt": plt, "sns": sns, "pd": pd, "duckdb": duckdb}
+        scope = {"df": df.copy(deep=False), "plt": plt, "sns": sns, "pd": pd, "duckdb": duckdb}
         exec(code, scope)
-        
+
         figures = [plt.figure(i) for i in plt.get_fignums()]
         target_fig = None
         for f in reversed(figures):
             if f.axes:
                 target_fig = f
                 break
-        
-        if target_fig is not None and target_fig.axes:
-            for ax in target_fig.axes:
-                try:
-                    sns.despine(ax=ax)
-                except Exception:
-                    pass
+
+        if target_fig is None or not target_fig.axes:
+            return "Chart generation error: No plot axes were drawn. Call plt or sns plotting functions."
+
+        for ax in target_fig.axes:
+            try:
+                sns.despine(ax=ax)
+            except Exception:
+                pass
+        try:
             target_fig.tight_layout()
-            target_fig.savefig("chart.png", bbox_inches="tight", dpi=130)
-        
-        matplotlib.pyplot.close = orig_close
-        matplotlib.pyplot.show = orig_show
-        orig_close("all")
-        
+        except Exception:
+            pass
+        target_fig.savefig("chart.png", bbox_inches="tight", dpi=110)
+
+        with open("chart.png", "rb") as img_file:
+            img_bytes = img_file.read()
+
+        charts = data_loader.dataset.setdefault("charts", {})
+        next_id = data_loader.dataset.get("chart_counter", 0) + 1
+        data_loader.dataset["chart_counter"] = next_id
+        charts[str(next_id)] = img_bytes
+        if len(charts) > 8:
+            oldest_key = next(iter(charts))
+            del charts[oldest_key]
+        data_loader.dataset["latest_chart_id"] = str(next_id)
         data_loader.dataset["has_chart"] = True
         return "CHART_CREATED_SUCCESS"
     except Exception as e:
-        plt.close("all")
         return f"Chart generation error: {str(e)}"
+    finally:
+        matplotlib.pyplot.close = orig_close
+        matplotlib.pyplot.show = orig_show
+        sns.barplot = orig_barplot
+        orig_close("all")

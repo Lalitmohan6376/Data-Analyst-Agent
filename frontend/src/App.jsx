@@ -62,10 +62,11 @@ export default function App() {
   const [isEdaLoading, setIsEdaLoading] = useState(false);
 
   const fileRef = useRef(null);
+  const uploadedFileRef = useRef(null);
   const scrollAnchor = useRef(null);
 
   useEffect(() => {
-    fetch(`${API_BASE}/health`).catch(() => {});
+    fetch(`${API_BASE}/health`).catch(() => { });
   }, []);
 
   useEffect(() => {
@@ -120,12 +121,32 @@ export default function App() {
     recognition.start();
   };
 
-  const fetchPreview = async (page = studioPage, size = studioPageSize) => {
+  const syncDatasetToServer = async () => {
+    if (!uploadedFileRef.current) return false;
+    try {
+      const fd = new FormData();
+      fd.append("file", uploadedFileRef.current);
+      const res = await fetch(`${API_BASE}/upload`, { method: "POST", body: fd });
+      if (!res.ok) return false;
+      const d = await res.json();
+      return !d.error;
+    } catch {
+      return false;
+    }
+  };
+
+  const fetchPreview = async (page = studioPage, size = studioPageSize, retry = true) => {
     setIsStudioLoading(true);
     try {
       const url = `${API_BASE}/data-preview?page=${page}&page_size=${size}`;
       const res = await fetch(url);
       const data = await res.json();
+      if (data.error && retry && datasetMeta && uploadedFileRef.current) {
+        const restored = await syncDatasetToServer();
+        if (restored) {
+          return fetchPreview(page, size, false);
+        }
+      }
       if (!data.error) {
         setPreviewData(data);
         setCanUndo(data.history_count > 1);
@@ -137,11 +158,17 @@ export default function App() {
     }
   };
 
-  const fetchEda = async () => {
+  const fetchEda = async (retry = true) => {
     setIsEdaLoading(true);
     try {
       const res = await fetch(`${API_BASE}/eda`);
       const data = await res.json();
+      if (data.error && retry && datasetMeta && uploadedFileRef.current) {
+        const restored = await syncDatasetToServer();
+        if (restored) {
+          return fetchEda(false);
+        }
+      }
       if (!data.error) {
         setEdaData(data);
       }
@@ -271,6 +298,7 @@ export default function App() {
           { sender: "agent", error: data.error },
         ]);
       } else {
+        uploadedFileRef.current = file;
         setDatasetMeta(data);
         setCanUndo(false);
         setEdaData(null);
@@ -318,22 +346,35 @@ export default function App() {
     const timeoutId = setTimeout(() => controller.abort(), 90000);
 
     try {
-      const res = await fetch(`${API_BASE}/chat`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        signal: controller.signal,
-        body: JSON.stringify({
-          message: query,
-          thread_id: `session_${datasetMeta ? datasetMeta.filename : "default"}_${sessionKey}`,
-        }),
-      });
+      const sendChat = async (tid) => {
+        const res = await fetch(`${API_BASE}/chat`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: controller.signal,
+          body: JSON.stringify({
+            message: query,
+            thread_id: tid,
+          }),
+        });
+        if (!res.ok) {
+          throw new Error(`Server error (${res.status}). Please retry.`);
+        }
+        return res.json();
+      };
 
-      if (!res.ok) {
-        throw new Error(`Server error (${res.status}). Please retry.`);
+      const baseThread = `session_${datasetMeta ? datasetMeta.filename : "default"}_${sessionKey}`;
+      let data = await sendChat(baseThread);
+
+      if (datasetMeta && data.dataset_loaded === false && uploadedFileRef.current) {
+        const restored = await syncDatasetToServer();
+        if (restored) {
+          const nextKey = sessionKey + 1;
+          setSessionKey(nextKey);
+          data = await sendChat(`session_${datasetMeta.filename}_${nextKey}`);
+        }
       }
 
-      const data = await res.json();
-      const chartCreated = Boolean(data.has_chart || data.chart);
+      const chartCreated = Boolean(data.has_chart || data.chart || data.chart_url);
 
       setMessages((prev) => [
         ...prev,
@@ -341,6 +382,7 @@ export default function App() {
           sender: "agent",
           text: data.reply || (chartCreated ? "Here is the visualization generated from your data:" : "Query completed."),
           hasChart: chartCreated,
+          chartUrl: data.chart_url || null,
           chartTimestamp: Date.now(),
           cleanedReady: data.cleanedReady || data.cleaned_ready,
           error: data.error,
@@ -355,6 +397,7 @@ export default function App() {
         fetchEda();
       }
     } catch (err) {
+      setSessionKey((prev) => prev + 1);
       const errMsg = err.name === "AbortError"
         ? "Request timed out while waiting for the server. Please try again."
         : `Communication Failure: ${err.message}`;
@@ -407,6 +450,7 @@ export default function App() {
     setInputText("");
     setActiveTab("chat");
     setSessionKey((prev) => prev + 1);
+    uploadedFileRef.current = null;
     if (fileRef.current) {
       fileRef.current.value = "";
     }
@@ -657,16 +701,20 @@ export default function App() {
                             <div className="chart-card-shelf">
                               <div className="chart-header-actions">
                                 <span className="chart-title-tag">Generated Visualization (Click to Zoom)</span>
-                                <a href={`${API_BASE}/chart.png?t=${item.chartTimestamp || Date.now()}`} download="chart.png" className="btn-download-chart-pill">
+                                <a
+                                  href={item.chartUrl ? `${API_BASE}${item.chartUrl}` : `${API_BASE}/chart.png?t=${item.chartTimestamp || Date.now()}`}
+                                  download="chart.png"
+                                  className="btn-download-chart-pill"
+                                >
                                   <Download size={12} />
                                   <span>Download PNG</span>
                                 </a>
                               </div>
                               <img
-                                src={`${API_BASE}/chart.png?t=${item.chartTimestamp || Date.now()}`}
+                                src={item.chartUrl ? `${API_BASE}${item.chartUrl}` : `${API_BASE}/chart.png?t=${item.chartTimestamp || Date.now()}`}
                                 alt="Generated Chart"
                                 className="chart-rendered-asset clickable-chart"
-                                onClick={() => setZoomImg(`${API_BASE}/chart.png?t=${item.chartTimestamp || Date.now()}`)}
+                                onClick={() => setZoomImg(item.chartUrl ? `${API_BASE}${item.chartUrl}` : `${API_BASE}/chart.png?t=${item.chartTimestamp || Date.now()}`)}
                                 onError={(e) => {
                                   e.target.style.display = 'none';
                                 }}
@@ -818,7 +866,7 @@ export default function App() {
                     <div className="badge-attached-dataset">
                       <FileSpreadsheet size={12} />
                       <span>{datasetMeta.filename} ({datasetMeta.total_rows.toLocaleString()} rows)</span>
-                      <button className="btn-remove-file" onClick={() => setDatasetMeta(null)}>✕</button>
+                      <button className="btn-remove-file" onClick={() => { setDatasetMeta(null); uploadedFileRef.current = null; }}>✕</button>
                     </div>
                   )}
 
