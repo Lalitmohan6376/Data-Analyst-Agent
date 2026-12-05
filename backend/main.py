@@ -1,3 +1,4 @@
+import re
 from fastapi import FastAPI, UploadFile, File
 from fastapi.responses import FileResponse, Response
 from fastapi.middleware.cors import CORSMiddleware
@@ -63,6 +64,23 @@ def is_chart_request(text):
     t = text.lower()
     keywords = ("chart", "plot", "graph", "visual", "pie", "bar", "hist", "scatter", "heatmap", "boxplot", "draw")
     return any(k in t for k in keywords)
+
+def clean_reply_text(text):
+    if not text:
+        return ""
+    cleaned = re.sub(r"!\[[^\]]*\]\([^\)]*\)", "", str(text))
+    lines = []
+    for line in cleaned.splitlines():
+        if "|" in line:
+            fixed_line = re.sub(r"<\s*br\s*/?\s*>", " • ", line, flags=re.IGNORECASE)
+            fixed_line = re.sub(r"\s*•\s*•\s*", " • ", fixed_line)
+            lines.append(fixed_line)
+        else:
+            lines.append(re.sub(r"<\s*br\s*/?\s*>", "\n", line, flags=re.IGNORECASE))
+    cleaned = "\n".join(lines)
+    cleaned = re.sub(r"</?\s*(?:p|div|span|ul|ol|li|b|strong|i|em|h[1-6])\b[^>]*>", "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
+    return cleaned.strip()
 
 @app.post("/chat")
 def chat(data: dict):
@@ -132,6 +150,7 @@ def chat(data: dict):
         else:
             reply_content = "Analysis executed successfully on the active dataset."
 
+    reply_content = clean_reply_text(reply_content)
     chat_history.append({"query": user_message, "reply": reply_content})
     has_chart = dataset.get("has_chart", False)
     chart_id = dataset.get("latest_chart_id")

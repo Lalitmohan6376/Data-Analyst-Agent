@@ -705,6 +705,44 @@
   display: block;
 }
 
+.prose-markdown h1,
+.prose-markdown h2,
+.prose-markdown h3,
+.prose-markdown h4 {
+  margin: 14px 0 8px;
+  color: #0f172a;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.prose-markdown h1:first-child,
+.prose-markdown h2:first-child,
+.prose-markdown h3:first-child,
+.prose-markdown h4:first-child {
+  margin-top: 0;
+}
+
+.prose-markdown table {
+  border-collapse: collapse;
+  margin: 12px 0;
+  font-size: 13px;
+  border-radius: 10px;
+}
+
+.prose-markdown th,
+.prose-markdown td {
+  padding: 8px 12px;
+  border: 1px solid #e2e8f0;
+  text-align: left;
+  vertical-align: top;
+}
+
+.prose-markdown th {
+  background: #f8fafc;
+  color: #0f172a;
+  font-weight: 700;
+}
+
 .prose-markdown p {
   margin: 0 0 10px;
 }
@@ -2538,8 +2576,23 @@
   color: #cbd5e1;
 }
 
-.shell-canvas.dark-theme .prose-markdown strong {
+.shell-canvas.dark-theme .prose-markdown strong,
+.shell-canvas.dark-theme .prose-markdown h1,
+.shell-canvas.dark-theme .prose-markdown h2,
+.shell-canvas.dark-theme .prose-markdown h3,
+.shell-canvas.dark-theme .prose-markdown h4 {
   color: #f8fafc;
+}
+
+.shell-canvas.dark-theme .prose-markdown th {
+  background-color: #1e293b;
+  border-color: #334155;
+  color: #f8fafc;
+}
+
+.shell-canvas.dark-theme .prose-markdown td {
+  border-color: #1e293b;
+  color: #cbd5e1;
 }
 
 .shell-canvas.dark-theme .bottom-input-dock {

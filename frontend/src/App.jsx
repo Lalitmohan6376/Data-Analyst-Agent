@@ -102,6 +102,22 @@ export default function App() {
     setTimeout(() => setToastMsg(null), 3000);
   };
 
+  const formatReplyMarkdown = (text) => {
+    if (!text) return "";
+    let out = String(text).replace(/!\[[^\]]*\]\([^\)]*\)/g, "");
+    out = out
+      .split("\n")
+      .map((line) => {
+        if (line.includes("|")) {
+          return line.replace(/<\s*br\s*\/?\s*>/gi, " • ");
+        }
+        return line.replace(/<\s*br\s*\/?\s*>/gi, "\n");
+      })
+      .join("\n");
+    out = out.replace(/<\/?\s*(?:p|div|span|ul|ol|li|b|i)\b[^>]*>/gi, "");
+    return out.replace(/\n{3,}/g, "\n\n").trim();
+  };
+
   const startVoiceInput = () => {
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SpeechRecognition) {
@@ -692,7 +708,7 @@ export default function App() {
                           {item.text && (
                             <div className="prose-markdown">
                               <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                                {item.text}
+                                {formatReplyMarkdown(item.text)}
                               </ReactMarkdown>
                             </div>
                           )}
